@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Expense Tracker</title>
+<style>
+  :root { --accent: #4C72B0; --bg: #f7f8fa; --border: #e2e4e8; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", Arial, sans-serif;
+    max-width: 900px; margin: 40px auto; padding: 0 20px;
+    color: #222; background: var(--bg);
+  }
+  h1 { margin-bottom: 4px; }
+  .subtitle { color: #888; margin-top: 0; font-size: 0.95em; }
+
+  .card {
+    background: white; border: 1px solid var(--border); border-radius: 8px;
+    padding: 20px; margin-bottom: 20px;
+  }
+
+  form { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; gap: 10px; align-items: end; }
+  label { display: block; font-size: 0.8em; color: #666; margin-bottom: 4px; }
+  input, select {
+    width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.95em;
+  }
+  button {
+    background: var(--accent); color: white; border: none; border-radius: 6px;
+    padding: 9px 16px; cursor: pointer; font-size: 0.95em;
+  }
+  button:hover { opacity: 0.9; }
+  button.secondary { background: #999; }
+  button.danger { background: #c0392b; padding: 5px 10px; font-size: 0.85em; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); }
+  th { color: #666; font-size: 0.85em; text-transform: uppercase; }
+  tr:hover { background: #fafafa; }
+
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .summary-item { background: #fafbfc; border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+  .summary-item .label { font-size: 0.8em; color: #888; }
+  .summary-item .value { font-size: 1.3em; font-weight: 600; color: var(--accent); }
+
+  .error { color: #c0392b; font-size: 0.9em; margin-top: 8px; }
+  .empty { color: #999; padding: 20px; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>Expense Tracker</h1>
+  <p class="subtitle">Minimal frontend for the ASP.NET Core + SQLite expense API</p>
+
+  <div class="card">
+    <h3 style="margin-top:0;">Add Expense</h3>
+    <form id="expense-form">
+      <div>
+        <label>Description</label>
+        <input type="text" id="description" required placeholder="Groceries">
+      </div>
+      <div>
+        <label>Amount</label>
+        <input type="number" id="amount" step="0.01" required placeholder="0.00">
+      </div>
+      <div>
+        <label>Date</label>
+        <input type="date" id="date" required>
+      </div>
+      <div>
+        <label>Category</label>
+        <select id="category-select" required></select>
+      </div>
+      <button type="submit">Add</button>
+    </form>
+    <div id="form-error" class="error"></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0;">Summary by Category</h3>
+    <div id="summary" class="summary-grid"></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0;">Expenses</h3>
+    <table>
+      <thead>
+        <tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th></th></tr>
+      </thead>
+      <tbody id="expenses-body"></tbody>
+    </table>
+    <div id="empty-msg" class="empty" style="display:none;">No expenses yet — add one above.</div>
+  </div>
+
+<script>
+  const API_BASE = "http://localhost:5279/api";
+  let categories = [];
+
+  async function loadCategories() {
+    const res = await fetch(`${API_BASE}/categories`);
+    categories = await res.json();
+    const select = document.getElementById("category-select");
+    select.innerHTML = categories.map(c => `<option value="${c.id}">${c.name}</option>`).join("");
+  }
+
+  function categoryName(id) {
+    const c = categories.find(c => c.id === id);
+    return c ? c.name : "Unknown";
+  }
+
+  async function loadExpenses() {
+    const res = await fetch(`${API_BASE}/expenses`);
+    const expenses = await res.json();
+    const tbody = document.getElementById("expenses-body");
+    const emptyMsg = document.getElementById("empty-msg");
+
+    if (expenses.length === 0) {
+      tbody.innerHTML = "";
+      emptyMsg.style.display = "block";
+      return;
+    }
+    emptyMsg.style.display = "none";
+
+    tbody.innerHTML = expenses.map(e => `
+      <tr>
+        <td>${new Date(e.date).toLocaleDateString()}</td>
+        <td>${e.description}</td>
+        <td>${e.categoryName}</td>
+        <td>$${e.amount.toFixed(2)}</td>
+        <td><button class="danger" onclick="deleteExpense(${e.id})">Delete</button></td>
+      </tr>
+    `).join("");
+  }
+
+  async function loadSummary() {
+    const res = await fetch(`${API_BASE}/expenses/summary/by-category`);
+    const summary = await res.json();
+    const container = document.getElementById("summary");
+
+    if (summary.length === 0) {
+      container.innerHTML = `<div class="empty">No data yet</div>`;
+      return;
+    }
+
+    container.innerHTML = summary.map(s => `
+      <div class="summary-item">
+        <div class="label">${s.categoryName}</div>
+        <div class="value">$${s.total.toFixed(2)}</div>
+      </div>
+    `).join("");
+  }
+
+  async function deleteExpense(id) {
+    await fetch(`${API_BASE}/expenses/${id}`, { method: "DELETE" });
+    await refresh();
+  }
+
+  async function refresh() {
+    await Promise.all([loadExpenses(), loadSummary()]);
+  }
+
+  document.getElementById("expense-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errorEl = document.getElementById("form-error");
+    errorEl.textContent = "";
+
+    const body = {
+      description: document.getElementById("description").value,
+      amount: parseFloat(document.getElementById("amount").value),
+      date: document.getElementById("date").value,
+      categoryId: parseInt(document.getElementById("category-select").value)
+    };
+
+    const res = await fetch(`${API_BASE}/expenses`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+
+    if (!res.ok) {
+      errorEl.textContent = "Failed to add expense. Is the API running at " + API_BASE + "?";
+      return;
+    }
+
+    e.target.reset();
+    document.getElementById("date").valueAsDate = new Date();
+    await refresh();
+  });
+
+  (async function init() {
+    document.getElementById("date").valueAsDate = new Date();
+    try {
+      await loadCategories();
+      await refresh();
+    } catch (err) {
+      document.getElementById("form-error").textContent =
+        "Could not reach the API at " + API_BASE + ". Make sure the backend is running (dotnet run).";
+    }
+  })();
+</script>
+</body>
+</html>
